@@ -75,7 +75,7 @@ Then open http://127.0.0.1:3847. The setup gate is the same.
 | **Model / Effort** | Composer selectors, including a custom model picker |
 | **Usage** | Weekly usage pie in the composer; click for session context |
 | **Folder** | Desktop: native folder dialog. Phone: known project folders or the last desktop folder (not a free-form `C:\` path) |
-| **Access control** | Default **Full access** (tools run). **Safer** denies tools in this UI (turns usually cancel). Phone uses the same PC setting — it can code. The phone cannot change the mode. |
+| **Access control** | Default **Full access** (tools run). **Auto** lets the CLI approve routine tools. **Safer** denies tools in this UI (turns usually cancel). Phone uses the same PC setting — it can code. The phone cannot change the mode. |
 | **First-seen folder** | Desktop warns once when you open a working folder Grok has not used here before |
 | **Stop** | Cancel an in-flight run |
 | **Phone** | Same UI in Safari; reconnects if iOS drops the stream |
@@ -115,6 +115,7 @@ Grok still runs **on this PC** with real tools. The desktop app can shrink what 
 | Mode | CLI flag | What it means |
 |------|----------|----------------|
 | **Full access** (default) | `--permission-mode bypassPermissions` | Tools run without asking. This is the usual coding-agent mode. |
+| **Auto** | `--permission-mode auto` | The CLI classifier approves routine tools and still stops on risky ones. |
 | **Safer** | `--permission-mode dontAsk` | Tools are **denied** and the turn usually **cancels**. Talk-only; not useful for coding. |
 
 The setting is stored in `~/.grok-desktop/config.json` as `permissionMode`. Change it on the PC (Access control). The phone uses that same value so you can send coding work from Safari.

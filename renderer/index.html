@@ -107,6 +107,7 @@
                 <div class="account-pop-meta">
                   <div id="account-pop-name" class="account-pop-name">Not signed in</div>
                   <div id="account-pop-email" class="account-pop-email"></div>
+                  <div id="account-pop-cli" class="account-pop-email"></div>
                 </div>
                 <button
                   type="button"
@@ -315,7 +316,7 @@
             <div
               class="selector model-selector access-selector"
               id="access-selector"
-              title="Full access lets Grok run tools in this folder without asking (phone uses this too). Safer denies tools and usually cancels the turn."
+              title="Full access lets Grok run tools in this folder without asking (phone uses this too). Auto lets the CLI approve routine tools and still stop on risky ones. Safer denies tools and usually cancels the turn."
             >
               <span class="sel-label">Access</span>
               <button
@@ -325,7 +326,7 @@
                 aria-haspopup="listbox"
                 aria-expanded="false"
                 aria-controls="access-menu"
-                title="Full access lets Grok run tools in this folder without asking (phone uses this too). Safer denies tools and usually cancels the turn."
+                title="Full access lets Grok run tools in this folder without asking (phone uses this too). Auto lets the CLI approve routine tools and still stop on risky ones. Safer denies tools and usually cancels the turn."
               >
                 <span id="access-select-label" class="model-select-label">Full access</span>
                 <svg class="model-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">

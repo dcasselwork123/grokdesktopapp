@@ -76,6 +76,7 @@
     accountPopAvatar: $("#account-pop-avatar"),
     accountPopName: $("#account-pop-name"),
     accountPopEmail: $("#account-pop-email"),
+    accountPopCli: $("#account-pop-cli"),
     accountPopHint: $("#account-pop-hint"),
     btnAccountLoginX: $("#btn-account-login-x"),
     btnAccountLoginEmail: $("#btn-account-login-email"),
@@ -222,10 +223,11 @@
   const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
   const PERMISSION_MODES = [
     { id: "bypassPermissions", label: "Full access" },
+    { id: "auto", label: "Auto" },
     { id: "dontAsk", label: "Safer" },
   ];
   const ACCESS_TOOLTIP =
-    "Full access lets Grok run tools in this folder without asking (phone uses this too). Safer denies tools and usually cancels the turn.";
+    "Full access lets Grok run tools in this folder without asking (phone uses this too). Auto lets the CLI approve routine tools and still stop on risky ones. Safer denies tools and usually cancels the turn.";
 
   const MAX_ATTACHMENTS = 8;
   // Keep attachments small so vision is fast and uploads stay reliable
@@ -1224,7 +1226,12 @@
   function ingestSeenFolders(info) {
     const list = info && Array.isArray(info.seenFolders) ? info.seenFolders : [];
     state.seenFolders = list.filter((p) => typeof p === "string" && p.trim()).map((p) => p.trim());
-    if (info && (info.permissionMode === "bypassPermissions" || info.permissionMode === "dontAsk")) {
+    if (
+      info &&
+      (info.permissionMode === "bypassPermissions" ||
+        info.permissionMode === "auto" ||
+        info.permissionMode === "dontAsk")
+    ) {
       setPermissionMode(info.permissionMode, { persist: false });
     }
     updateFolderTrustWarning();
@@ -7874,6 +7881,11 @@
     if (els.accountPopEmail) {
       els.accountPopEmail.textContent = signedIn ? auth.email || "" : "";
     }
+    if (els.accountPopCli) {
+      const ver =
+        (setup && (setup.grokVersionRaw || setup.grokVersion)) || "";
+      els.accountPopCli.textContent = ver ? String(ver) : "";
+    }
     if (els.btnAccountLogout) {
       els.btnAccountLogout.disabled = !signedIn;
       els.btnAccountLogout.classList.toggle("hidden", !signedIn);
@@ -7995,6 +8007,8 @@
         ready: !!health.ready,
         installed: health.installed !== false,
         grokBin: health.grokBin || null,
+        grokVersion: health.grokVersion || null,
+        grokVersionRaw: health.grokVersionRaw || null,
         grokHome: health.grokHome || null,
         platform: health.platform || null,
         auth: {
@@ -8015,6 +8029,8 @@
       ready: true,
       installed: true,
       grokBin: health.grokBin || null,
+      grokVersion: health.grokVersion || null,
+      grokVersionRaw: health.grokVersionRaw || null,
       grokHome: health.grokHome || null,
       platform: health.platform || null,
       auth: {
@@ -8217,6 +8233,9 @@
     const emailHint = setup.auth?.email
       ? `Last account: ${setup.auth.email}`
       : authReasonLabel(setup.auth?.reason);
+    const cliVer = setup.grokVersionRaw || setup.grokVersion
+      ? `Grok CLI ${escapeHtml(setup.grokVersionRaw || setup.grokVersion)}.`
+      : "";
 
     if (login.running) {
       const method = login.method || state.loginMethod;
@@ -8259,7 +8278,7 @@
           : "Complete sign-in in the browser window that opened on this computer. This screen will unlock automatically when auth is ready.",
         detailsHtml: `<div>${escapeHtml(emailHint)}</div><div style="margin-top:6px">${escapeHtml(
           methodHint
-        )}</div>`,
+        )}</div>${cliVer ? `<div style="margin-top:6px">${cliVer}</div>` : ""}`,
         hint: phone
           ? "You’re on a phone — finish sign-in on the PC running Grok Desktop."
           : "If no browser opened, run grok login --oauth in a terminal.",
@@ -8285,7 +8304,7 @@
           failed && login.error
             ? `<div style="margin-top:6px;color:var(--danger)">${escapeHtml(login.error)}</div>`
             : ""
-        }`,
+        }${cliVer ? `<div style="margin-top:6px">${cliVer}</div>` : ""}`,
         hint: "Use Sign in with X or Sign in with email in the desktop app. OAuth opens on the PC.",
         actions: [
           {
@@ -8308,7 +8327,7 @@
         failed && login.error
           ? `<div style="margin-top:6px;color:var(--danger)">${escapeHtml(login.error)}</div>`
           : ""
-      }`,
+      }${cliVer ? `<div style="margin-top:6px">${cliVer}</div>` : ""}`,
       hint: "Opens the Grok sign-in page (grok login --oauth). Choose X or email there.",
       actions: [
         {

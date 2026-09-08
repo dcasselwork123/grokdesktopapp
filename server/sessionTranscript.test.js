@@ -18,6 +18,8 @@ const {
   isSubagentSessionPath,
   listLinkedSubagentIds,
   isSubagentSidebarSession,
+  isWorktreeCwd,
+  isWorktreeSidebarSession,
 } = require("./sessionTranscript");
 
 let failed = 0;
@@ -611,6 +613,19 @@ test("takeClearedSessionStub leaves a live session alone", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("isWorktreeCwd matches ~/.grok/worktrees and GROK_HOME/worktrees", () => {
+  assert.strictEqual(isWorktreeCwd("C:\\Users\\games\\.grok\\worktrees\\feat-x"), true);
+  assert.strictEqual(isWorktreeCwd("/Users/x/.grok/worktrees/feat-x"), true);
+  assert.strictEqual(isWorktreeCwd("C:\\PolybotV3"), false);
+  assert.strictEqual(isWorktreeCwd("/tmp/custom/worktrees/feat", "/tmp/custom"), true);
+  assert.strictEqual(isWorktreeCwd("/tmp/custom/sessions/abc", "/tmp/custom"), false);
+  assert.strictEqual(
+    isWorktreeSidebarSession({ cwd: "C:\\Users\\a\\.grok\\worktrees\\x" }),
+    true
+  );
+  assert.strictEqual(isWorktreeSidebarSession({ cwd: "C:\\PolybotV3" }), false);
 });
 
 if (failed) {

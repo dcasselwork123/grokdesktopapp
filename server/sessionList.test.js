@@ -154,6 +154,37 @@ test("searchSessions does not return hidden subagent chats", () => {
   }
 });
 
+test("listSessions omits grok worktree sessions from the sidebar", () => {
+  const home = tmpDir();
+  const cwd = "C:\\PolybotV3";
+  const wtCwd = path.join(home, "worktrees", "feat-x");
+  const groupPath = path.join(home, "sessions", encodeURIComponent(cwd));
+  const wtGroup = path.join(home, "sessions", encodeURIComponent(wtCwd));
+  const parentId = "0d568364-3a76-4d5f-989b-f13e5cda871c";
+  const wtId = "01a053a8-602d-7ef2-9e48-4a338a82d46f";
+  try {
+    fs.mkdirSync(groupPath, { recursive: true });
+    fs.mkdirSync(wtGroup, { recursive: true });
+    writeSession(groupPath, parentId, { title: "Main chat", cwd });
+    writeSession(wtGroup, wtId, { title: "Worktree chat", cwd: wtCwd });
+
+    withGrokHome(home, () => {
+      const listed = listSessions({ limit: 100 });
+      const ids = listed.map((s) => s.id);
+      assert.ok(ids.includes(parentId));
+      assert.ok(!ids.includes(wtId));
+
+      const all = listSessions({ limit: 100, includeWorktrees: true });
+      assert.ok(all.some((s) => s.id === wtId));
+
+      const hits = searchSessions("Worktree");
+      assert.ok(!hits.some((h) => h.id === wtId));
+    });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 if (failed) {
   process.exitCode = 1;
   throw new Error(`${failed} test(s) failed`);

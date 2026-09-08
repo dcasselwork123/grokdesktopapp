@@ -100,7 +100,7 @@ function isSeenFolder(cwd) {
   return folderInSeenList(cwd, getSeenFolders());
 }
 
-const STORED_PERMISSION_MODES = ["bypassPermissions", "dontAsk", "default"];
+const STORED_PERMISSION_MODES = ["bypassPermissions", "auto", "dontAsk", "default"];
 const STORED_PERMISSION_DEFAULT = "bypassPermissions";
 
 function getPermissionMode() {

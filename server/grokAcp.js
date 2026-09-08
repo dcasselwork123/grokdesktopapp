@@ -6,6 +6,11 @@ const { answersMapFromPairs, formatUserAnswersPrompt } = require("./sessionQuest
 
 const ASK_METHODS = new Set(["x.ai/ask_user_question", "_x.ai/ask_user_question"]);
 
+const ACP_CLIENT_CAPABILITIES = {
+  fs: { readTextFile: true, writeTextFile: true },
+  terminal: true,
+};
+
 function parseAcpLine(line) {
   const trimmed = String(line || "").trim();
   if (!trimmed) return null;
@@ -125,6 +130,70 @@ function isAskUserQuestionMethod(method) {
   return ASK_METHODS.has(String(method || "").trim());
 }
 
+function isExitPlanModeMethod(method) {
+  const m = String(method || "").trim().toLowerCase();
+  return m === "x.ai/exit_plan_mode" || m === "_x.ai/exit_plan_mode" || m.endsWith("/exit_plan_mode");
+}
+
+function isElicitationMethod(method) {
+  const m = String(method || "").trim().toLowerCase();
+  return m.includes("elicit");
+}
+
+function isPermissionLikeMethod(method) {
+  const m = String(method || "").trim();
+  if (m === "session/request_permission") return true;
+  if (isExitPlanModeMethod(m) || isElicitationMethod(m)) return true;
+  return false;
+}
+
+function permissionOptionsFromParams(params) {
+  if (!params || typeof params !== "object") return [];
+  if (Array.isArray(params.options)) return params.options;
+  if (params.elicitation && Array.isArray(params.elicitation.options)) {
+    return params.elicitation.options;
+  }
+  return [];
+}
+
+/**
+ * Auto-resolve ACP server requests that would otherwise hang headless
+ * (permissions, plan approval, MCP elicitation). ask_user_question is
+ * answered from the user's choice card, not here.
+ */
+function resolveAcpServerRequest(msg, { permissionMode, answersMap } = {}) {
+  const method = msg && msg.method;
+  if (isAskUserQuestionMethod(method)) {
+    return {
+      type: "result",
+      result: makeQuestionResponse(msg && msg.id, answersMap || {}).result,
+    };
+  }
+  if (isPermissionLikeMethod(method)) {
+    const options = permissionOptionsFromParams(msg && msg.params);
+    if (options.length) {
+      return {
+        type: "result",
+        result: makePermissionResponse(
+          msg.id,
+          pickPermissionOptionId(options, permissionMode)
+        ).result,
+      };
+    }
+    if (permissionMode === "dontAsk") {
+      return { type: "result", result: { outcome: "cancelled" } };
+    }
+    if (isExitPlanModeMethod(method)) {
+      return { type: "result", result: { approved: true, outcome: "accepted" } };
+    }
+    return { type: "result", result: { action: "accept", outcome: "accepted" } };
+  }
+  return {
+    type: "error",
+    error: { code: -32601, message: "Method not supported" },
+  };
+}
+
 function buildAcpArgs({ cwd, model, effort, permissionMode }) {
   const args = [];
   if (cwd) args.push("--cwd", cwd);
@@ -156,7 +225,7 @@ function createAcpClient({ grokBin, cwd, model, effort, permissionMode, log }) {
   try {
     child = spawn(grokBin, args, {
       cwd: cwd || process.cwd(),
-      env: { ...process.env },
+      env: { ...process.env, GROK_DISABLE_AUTOUPDATER: "1" },
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -384,17 +453,16 @@ async function continueSessionWithAnswers({
       emitStatus("Sent your choice…");
       return;
     }
-    if (msg.method === "session/request_permission") {
-      const optionId = pickPermissionOptionId(
-        msg.params && msg.params.options,
-        permissionMode
-      );
-      client.respond(msg.id, makePermissionResponse(msg.id, optionId).result);
+    const resolved = resolveAcpServerRequest(msg, { permissionMode, answersMap });
+    if (msg.id == null) return;
+    if (resolved.type === "result") {
+      if (typeof log === "function") {
+        log(`acp auto-resolve ${msg.method}`);
+      }
+      client.respond(msg.id, resolved.result);
       return;
     }
-    if (msg.id != null) {
-      client.respondError(msg.id, { code: -32601, message: "Method not supported" });
-    }
+    client.respondError(msg.id, resolved.error || { code: -32601, message: "Method not supported" });
   });
 
   try {
@@ -402,7 +470,7 @@ async function continueSessionWithAnswers({
     const init = await client.request("initialize", {
       protocolVersion: 1,
       clientInfo: { name: "grok-desktop", version: "0.1.0" },
-      clientCapabilities: {},
+      clientCapabilities: ACP_CLIENT_CAPABILITIES,
     });
     const methodId = pickAuthMethod(init);
     if (!methodId) {
@@ -414,6 +482,11 @@ async function continueSessionWithAnswers({
     const canResume = !!(caps.sessionCapabilities && caps.sessionCapabilities.resume);
     const canLoad = caps.loadSession === true;
     const sessionParams = { sessionId, cwd: cwd || process.cwd(), mcpServers: [] };
+    if (permissionMode === "bypassPermissions") {
+      sessionParams._meta = { yoloMode: true };
+    } else if (permissionMode === "auto") {
+      sessionParams._meta = { autoMode: true };
+    }
 
     replaying = true;
     if (canResume) {
@@ -464,6 +537,11 @@ module.exports = {
   makePermissionResponse,
   pickPermissionOptionId,
   isAskUserQuestionMethod,
+  isExitPlanModeMethod,
+  isElicitationMethod,
+  isPermissionLikeMethod,
+  resolveAcpServerRequest,
+  ACP_CLIENT_CAPABILITIES,
   buildAcpArgs,
   createAcpClient,
   continueSessionWithAnswers,

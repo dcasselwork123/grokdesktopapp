@@ -88,6 +88,7 @@ test("appendVoiceSpawnArgs adds allowlist for plan only", () => {
     "--no-subagents",
     "--sandbox",
     "read-only",
+    "--no-plan",
   ]);
   assert.deepStrictEqual(appendVoiceSpawnArgs(["--verbatim"], "build"), ["--verbatim"]);
   assert.deepStrictEqual(appendVoiceSpawnArgs(["--verbatim"], null), ["--verbatim"]);

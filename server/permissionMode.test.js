@@ -39,6 +39,17 @@ test("honors Safer when that is the stored mode", () => {
   );
 });
 
+test("honors Auto for desktop and phone", () => {
+  assert.strictEqual(
+    resolvePermissionMode({ remote: false, permissionMode: "auto" }),
+    "auto"
+  );
+  assert.strictEqual(
+    resolvePermissionMode({ remote: true, permissionMode: "auto" }),
+    "auto"
+  );
+});
+
 if (failed) {
   throw new Error(`${failed} test(s) failed`);
 }

@@ -8,6 +8,10 @@ const {
   makeQuestionCancelledResponse,
   pickPermissionOptionId,
   isAskUserQuestionMethod,
+  isExitPlanModeMethod,
+  isElicitationMethod,
+  resolveAcpServerRequest,
+  ACP_CLIENT_CAPABILITIES,
   buildAcpArgs,
 } = require("./grokAcp");
 const { answersMapFromPairs, shouldParkForAsk } = require("./sessionQuestions");
@@ -125,10 +129,70 @@ test("buildAcpArgs keeps -p flags off stdio and always-approves Full access", ()
   assert.ok(args.includes("agent"));
   assert.ok(args.includes("stdio"));
   assert.ok(args.includes("--always-approve"));
+  assert.ok(args.includes("--no-auto-update"));
   assert.ok(!args.includes("-p"));
   assert.ok(!args.includes("--prompt-file"));
   const safer = buildAcpArgs({ permissionMode: "dontAsk" });
   assert.ok(!safer.includes("--always-approve"));
+});
+
+test("ACP client capabilities advertise fs and terminal", () => {
+  assert.strictEqual(ACP_CLIENT_CAPABILITIES.terminal, true);
+  assert.strictEqual(ACP_CLIENT_CAPABILITIES.fs.readTextFile, true);
+  assert.strictEqual(ACP_CLIENT_CAPABILITIES.fs.writeTextFile, true);
+});
+
+test("exit_plan_mode and elicitation methods are recognized", () => {
+  assert.strictEqual(isExitPlanModeMethod("x.ai/exit_plan_mode"), true);
+  assert.strictEqual(isExitPlanModeMethod("_x.ai/exit_plan_mode"), true);
+  assert.strictEqual(isElicitationMethod("elicitation/create"), true);
+  assert.strictEqual(isElicitationMethod("mcp/elicitation"), true);
+  assert.strictEqual(isElicitationMethod("session/request_permission"), false);
+});
+
+test("resolveAcpServerRequest auto-approves plan exit in Full access", () => {
+  const ok = resolveAcpServerRequest(
+    { id: 2, method: "x.ai/exit_plan_mode", params: {} },
+    { permissionMode: "bypassPermissions" }
+  );
+  assert.strictEqual(ok.type, "result");
+  assert.strictEqual(ok.result.approved, true);
+  const safer = resolveAcpServerRequest(
+    { id: 2, method: "_x.ai/exit_plan_mode", params: {} },
+    { permissionMode: "dontAsk" }
+  );
+  assert.strictEqual(safer.result.outcome, "cancelled");
+});
+
+test("resolveAcpServerRequest uses permission options when present", () => {
+  const res = resolveAcpServerRequest(
+    {
+      id: 8,
+      method: "session/request_permission",
+      params: {
+        options: [
+          { optionId: "allow-once", kind: "allow_once" },
+          { optionId: "reject-once", kind: "reject_once" },
+        ],
+      },
+    },
+    { permissionMode: "auto" }
+  );
+  assert.strictEqual(res.result.outcome.optionId, "allow-once");
+  const deny = resolveAcpServerRequest(
+    {
+      id: 9,
+      method: "elicitation/create",
+      params: {
+        options: [
+          { optionId: "allow-once", kind: "allow_once" },
+          { optionId: "reject-once", kind: "reject_once" },
+        ],
+      },
+    },
+    { permissionMode: "dontAsk" }
+  );
+  assert.strictEqual(deny.result.outcome.optionId, "reject-once");
 });
 
 if (failed) {

@@ -1676,6 +1676,7 @@ async function createServer({
             typeof body.permissionMode === "string" ? body.permissionMode.trim() : "";
           if (
             bodyMode === "bypassPermissions" ||
+            bodyMode === "auto" ||
             bodyMode === "dontAsk" ||
             bodyMode === "default"
           ) {

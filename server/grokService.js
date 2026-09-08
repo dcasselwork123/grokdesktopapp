@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
-const { spawn, execFile } = require("child_process");
+const { spawn, execFile, execFileSync } = require("child_process");
 const { EventEmitter } = require("events");
 const { randomUUID } = require("crypto");
 const {
@@ -15,6 +15,8 @@ const {
   takeClearedSessionStub,
   isSubagentSessionPath,
   isSubagentSidebarSession,
+  isWorktreeCwd,
+  isWorktreeSidebarSession,
 } = require("./sessionTranscript");
 const { attachMediaToMessages } = require("./sessionMedia");
 const { isSafeSessionId, resolveUnderSessionsRoot } = require("./sessionId");
@@ -95,10 +97,62 @@ function findGrokBinary() {
 
 /** Mutable so Recheck after install can pick up a newly installed binary. */
 let GROK_BIN = findGrokBinary();
+let grokVersionCache = { bin: null, at: 0, data: { raw: null, version: null } };
 
 function refreshGrokBinary() {
   GROK_BIN = findGrokBinary();
+  grokVersionCache = { bin: null, at: 0, data: { raw: null, version: null } };
   return GROK_BIN;
+}
+
+/** Parse `grok --version` stdout (first line). */
+function parseGrokVersionOutput(text) {
+  const first =
+    String(text || "")
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .find(Boolean) || "";
+  const m =
+    first.match(/^grok\s+v?(\d+\.\d+\.\d+\S*)/i) || first.match(/^grok\s+(\S+)/i);
+  return {
+    raw: first || null,
+    version: m ? m[1] : null,
+  };
+}
+
+function getGrokVersion({ force = false } = {}) {
+  const bin = resolveGrokBinary();
+  if (!bin) {
+    grokVersionCache = { bin: null, at: 0, data: { raw: null, version: null } };
+    return grokVersionCache.data;
+  }
+  const ttlMs = 5 * 60 * 1000;
+  if (
+    !force &&
+    grokVersionCache.bin === bin &&
+    grokVersionCache.data &&
+    Date.now() - grokVersionCache.at < ttlMs
+  ) {
+    return grokVersionCache.data;
+  }
+  try {
+    const out = execFileSync(bin, ["--version"], {
+      encoding: "utf8",
+      timeout: 4000,
+      windowsHide: true,
+    });
+    const data = parseGrokVersionOutput(out);
+    grokVersionCache = { bin, at: Date.now(), data };
+    return data;
+  } catch {
+    const data = { raw: null, version: null };
+    grokVersionCache = { bin, at: Date.now(), data };
+    return data;
+  }
+}
+
+function grokSpawnEnv() {
+  return { ...process.env, GROK_DISABLE_AUTOUPDATER: "1" };
 }
 
 function safeReadJson(filePath) {
@@ -422,11 +476,14 @@ function getSetupStatus() {
   const installed = !!resolved;
   const auth = getAuthStatus();
   const ready = installed && auth.valid;
+  const ver = installed ? getGrokVersion() : { raw: null, version: null };
 
   return {
     ready,
     installed,
     grokBin: resolved || null,
+    grokVersion: ver.version,
+    grokVersionRaw: ver.raw,
     grokHome: getGrokHome(),
     platform: process.platform,
     auth: publicAuthFields(auth),
@@ -458,12 +515,14 @@ function groupProjectName(cwd) {
  * Scan ~/.grok/sessions for all sessions, grouped by project cwd.
  * Subagent children (Grok CLI spawn_subagent, including subagent_resume
  * forks) stay on disk but are omitted from the sidebar unless
- * includeSubagents is true.
+ * includeSubagents is true. Git worktree sessions under $GROK_HOME/worktrees
+ * are omitted unless includeWorktrees is true.
  */
 function listSessions({
   limit = 100,
   includeOrphans = true,
   includeSubagents = false,
+  includeWorktrees = false,
 } = {}) {
   const sessionsRoot = path.join(getGrokHome(), "sessions");
   if (!fs.existsSync(sessionsRoot)) return [];
@@ -491,6 +550,7 @@ function listSessions({
         /* keep decoded */
       }
     }
+    if (!includeWorktrees && isWorktreeCwd(cwd, getGrokHome())) continue;
 
     let sessionDirs;
     try {
@@ -509,9 +569,14 @@ function listSessions({
     }
   }
 
-  const visible = includeSubagents
-    ? results
-    : results.filter((s) => !isSubagentSidebarSession(s));
+  let visible = results;
+  if (!includeSubagents) {
+    visible = visible.filter((s) => !isSubagentSidebarSession(s));
+  }
+  if (!includeWorktrees) {
+    const home = getGrokHome();
+    visible = visible.filter((s) => !isWorktreeSidebarSession(s, home));
+  }
 
   visible.sort((a, b) => {
     const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
@@ -536,7 +601,9 @@ function searchSessions(query, { shouldAbort } = {}) {
     if (listed.has(hit.id)) return true;
     const sessionPath = findSessionPath(hit.id);
     if (!sessionPath) return true;
-    return !isSubagentSessionPath(sessionPath);
+    if (isSubagentSessionPath(sessionPath)) return false;
+    const meta = synthesizeSessionMeta(sessionPath);
+    return !isWorktreeSidebarSession(meta, getGrokHome());
   });
 }
 
@@ -1053,11 +1120,52 @@ function buildExitErrorMessage({
 // A phone JSON body cannot pick the mode — httpApi passes getPermissionMode() only.
 const SAFER_PERMISSION_MODE = "dontAsk";
 const DESKTOP_DEFAULT_PERMISSION_MODE = "bypassPermissions";
-const ALLOWED_PERMISSION_MODES = ["bypassPermissions", "dontAsk", "default"];
+const ALLOWED_PERMISSION_MODES = ["bypassPermissions", "auto", "dontAsk", "default"];
 
 function resolvePermissionMode({ permissionMode } = {}) {
   if (ALLOWED_PERMISSION_MODES.includes(permissionMode)) return permissionMode;
   return DESKTOP_DEFAULT_PERMISSION_MODE;
+}
+
+function buildHeadlessSpawnArgs({
+  promptFile,
+  model,
+  effort,
+  permissionMode,
+  cwd,
+  resumeId,
+  forkId,
+  sessionId,
+  newSession,
+  debugFile,
+  voiceTurn,
+} = {}) {
+  const args = ["--no-auto-update"];
+  if (promptFile) args.push("--prompt-file", promptFile);
+  args.push(
+    "--verbatim",
+    "-m",
+    model,
+    "--effort",
+    effort,
+    "--permission-mode",
+    permissionMode,
+    "--output-format",
+    "streaming-json",
+    "--cwd",
+    cwd
+  );
+  if (permissionMode === "dontAsk") args.push("--no-plan");
+  if (resumeId && forkId) {
+    args.push("--resume", resumeId, "--fork-session", "--session-id", forkId);
+  } else if (resumeId) {
+    args.push("--resume", resumeId);
+  } else if (forkId || (newSession && sessionId)) {
+    args.push("--session-id", forkId || sessionId);
+  }
+  if (debugFile) args.push("--debug-file", debugFile);
+  appendVoiceSpawnArgs(args, voiceTurn);
+  return args;
 }
 
 /**
@@ -1163,37 +1271,25 @@ function runPrompt({
   }
 
   function buildArgs({ resumeId, forkId, writeDebug }) {
-    const args = [
-      "--prompt-file",
-      promptFile,
-      "--verbatim",
-      "-m",
-      model,
-      "--effort",
-      effort,
-      "--permission-mode",
-      resolvedPermissionMode,
-      "--output-format",
-      "streaming-json",
-      "--cwd",
-      cwd,
-    ];
-    if (resumeId && forkId) {
-      args.push("--resume", resumeId, "--fork-session", "--session-id", forkId);
-    } else if (resumeId) {
-      args.push("--resume", resumeId);
-    } else if (forkId || (newSession && sessionId)) {
-      args.push("--session-id", forkId || sessionId);
-    }
     if (writeDebug) {
       debugFile = path.join(
         getDesktopTmpDir("runs"),
         `${Date.now()}-${String(resumeId || forkId || sessionId || "new").slice(0, 8)}.log`
       );
-      args.push("--debug-file", debugFile);
     }
-    appendVoiceSpawnArgs(args, voiceTurn);
-    return args;
+    return buildHeadlessSpawnArgs({
+      promptFile,
+      model,
+      effort,
+      permissionMode: resolvedPermissionMode,
+      cwd,
+      resumeId,
+      forkId,
+      sessionId,
+      newSession,
+      debugFile: writeDebug ? debugFile : null,
+      voiceTurn,
+    });
   }
 
   function attachChild(proc, { isResume, isFork }) {
@@ -1508,7 +1604,7 @@ function runPrompt({
     try {
       proc = spawn(GROK_BIN, args, {
         cwd,
-        env: { ...process.env },
+        env: grokSpawnEnv(),
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -1737,6 +1833,8 @@ function getStatus() {
   const setup = getSetupStatus();
   return {
     grokBin: setup.grokBin || GROK_BIN,
+    grokVersion: setup.grokVersion || null,
+    grokVersionRaw: setup.grokVersionRaw || null,
     grokHome: setup.grokHome,
     platform: process.platform,
     cwd: process.cwd(),
@@ -2076,8 +2174,12 @@ module.exports = {
   DEFAULT_MODEL_ID,
   runPrompt,
   resolvePermissionMode,
+  buildHeadlessSpawnArgs,
+  parseGrokVersionOutput,
+  getGrokVersion,
   SAFER_PERMISSION_MODE,
   DESKTOP_DEFAULT_PERMISSION_MODE,
+  ALLOWED_PERMISSION_MODES,
   buildImagePrompt,
   saveImageUpload,
   createSessionId,

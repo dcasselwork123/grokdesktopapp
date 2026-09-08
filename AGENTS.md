@@ -43,7 +43,7 @@ No Artifacts / Routines / Customize chrome. Sessions are real Grok sessions (sha
 
 ### Sidebar (session list)
 
-CLI **subagent** sessions are omitted from the left list and from search. They still run (the parent turn uses them) and remain under `~/.grok/sessions` for the Grok CLI. Detected via `summary.json` `session_kind` of `subagent` or `subagent_resume` (the CLI forks a new session when it continues a child). Older chats you renamed and kept using still show even if they were spawned as children. `/btw` side chats are real user sessions and still show.
+CLI **subagent** sessions are omitted from the left list and from search. They still run (the parent turn uses them) and remain under `~/.grok/sessions` for the Grok CLI. Detected via `summary.json` `session_kind` of `subagent` or `subagent_resume` (the CLI forks a new session when it continues a child). Sessions whose cwd is a CLI git worktree (`$GROK_HOME/worktrees`, usually `~/.grok/worktrees`) are also omitted. Older chats you renamed and kept using still show even if they were spawned as children. `/btw` side chats are real user sessions and still show.
 
 ### Working folder (cwd)
 
@@ -62,7 +62,8 @@ IPC: `electron/main.js` → `pick-folder`; `electron/preload.js` → `grokDeskto
 | Context | Mode |
 |---------|------|
 | **Desktop default** | **Full access** — `--permission-mode bypassPermissions`. Tools run without asking. |
-| **Desktop Safer** | `--permission-mode dontAsk`. Tools are denied and the turn usually cancels. Talk-only. |
+| **Desktop Auto** | `--permission-mode auto`. The CLI classifier approves routine tools and still stops on risky ones. |
+| **Desktop Safer** | `--permission-mode dontAsk`. Tools are denied and the turn usually cancels. Talk-only. Headless also passes `--no-plan`. |
 | **Remote / phone** | Same stored `permissionMode` as the PC (Full access by default). Ignore `permissionMode` on the phone JSON body. |
 
 Persist as `permissionMode` in `~/.grok-desktop/config.json`. Do not take a permission mode from remote JSON.
@@ -111,7 +112,7 @@ When on:
 - Click-to-talk **auto-sends** (Voice off still fills the composer only).
 - Grok **speaks** planning replies (via `POST /api/tts` — proxied; key never hits the client). Voice, speed, microphone, and speakers live under the DC account menu **⚙ Settings** (Altair is the Jarvis-like pick). The cog panel is settings-only — appearance and switch-account stay on the main account menu.
 - Voice/speed are stored in `~/.grok-desktop/config.json` as `ttsVoice` / `ttsSpeed`. Mic/speaker default to the Windows (OS) devices; a picked device is stored locally in the renderer.
-- Planning turns spawn with `--tools` allowlist (`read_file,list_dir,grep,web_search,todo_write`) plus `--no-subagents`. Typed Enter while Voice is on is also a planning turn.
+- Planning turns spawn with `--tools` allowlist (`read_file,list_dir,grep,web_search,todo_write`) plus `--no-subagents`, `--sandbox read-only`, and `--no-plan`. Typed Enter while Voice is on is also a planning turn.
 - Saying *go ahead / build it / make it so / …* shows an app **Build this now?** card. Confirm mints a loopback-only one-time arm token (`POST /api/voice/arm`) and starts a **new** full-access `grok -p` on the **same session**. Do not continue the planning process via ACP.
 - During that build: mute TTS, light tool beeps, then speak a short recap (`SPEAK:` or first sentences).
 - Remote/phone cannot arm a build. `voiceTurn: "build"` without a valid arm is rejected.
@@ -201,8 +202,8 @@ Related endpoints:
 
 | Method | Path | Role |
 |--------|------|------|
-| `GET` | `/api/setup` | Full readiness: `ready`, `installed`, `grokBin`, `auth`, `login`, `install` commands |
-| `GET` | `/api/health` | Includes `ready`, `installed`, `authenticated`, `authEmail` (plus remote info). Does **not** return the raw phone token. |
+| `GET` | `/api/setup` | Full readiness: `ready`, `installed`, `grokBin`, `grokVersion`, `auth`, `login`, `install` commands |
+| `GET` | `/api/health` | Includes `ready`, `installed`, `grokVersion`, `authenticated`, `authEmail` (plus remote info). Does **not** return the raw phone token. |
 | `POST` | `/api/auth/login` | Start `grok login --oauth` |
 | `GET` | `/api/auth/login` | Login process status (`running`, exit code, log tail) |
 | `POST` | `/api/auth/login/cancel` | Stop in-flight login |
@@ -305,7 +306,7 @@ UI (Electron or Safari)
        HTTP/SSE  server/httpApi.js
        → (optional) save images → ~/.grok-desktop/uploads/
        → (optional) live STT: start/live/audio/stop → Grok streaming STT → fill composer as you speak
-       → spawn     grok -p --output-format streaming-json [--resume id]
+       → spawn     grok --no-auto-update --prompt-file … --output-format streaming-json [--resume id]
                    (+ image paths embedded in -p text when attachments present)
        → sessions  ~/.grok/sessions/<cwd>/<id>/
 ```

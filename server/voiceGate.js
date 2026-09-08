@@ -156,7 +156,14 @@ function appendVoiceSpawnArgs(args, voiceTurn) {
   if (voiceTurn == null || voiceTurn === "") return args;
   if (voiceTurn === "build") return args;
   if (voiceTurn === "plan") {
-    args.push("--tools", PLAN_TOOLS, "--no-subagents", "--sandbox", "read-only");
+    args.push(
+      "--tools",
+      PLAN_TOOLS,
+      "--no-subagents",
+      "--sandbox",
+      "read-only",
+      "--no-plan"
+    );
     return args;
   }
   throw new Error(`Unknown voiceTurn: ${voiceTurn}`);

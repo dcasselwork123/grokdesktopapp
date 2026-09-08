@@ -77,6 +77,41 @@ function isSubagentSidebarSession(session) {
   return isSubagentSessionKind(session.sessionKind || session.session_kind);
 }
 
+function pathIsInside(inner, outer) {
+  if (!inner || !outer) return false;
+  let a;
+  let b;
+  try {
+    a = path.resolve(String(inner));
+    b = path.resolve(String(outer));
+  } catch {
+    return false;
+  }
+  if (process.platform === "win32") {
+    a = a.toLowerCase();
+    b = b.toLowerCase();
+  }
+  const rel = path.relative(b, a);
+  return rel === "" || (rel && !rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+/**
+ * CLI git worktrees live under $GROK_HOME/worktrees (often ~/.grok/worktrees).
+ * Those sessions are real, but they clutter the desktop sidebar.
+ */
+function isWorktreeCwd(cwd, grokHome) {
+  if (!cwd || typeof cwd !== "string") return false;
+  const n = cwd.replace(/\\/g, "/");
+  if (/(^|\/)\.grok\/worktrees(\/|$)/i.test(n)) return true;
+  if (grokHome && pathIsInside(cwd, path.join(grokHome, "worktrees"))) return true;
+  return false;
+}
+
+function isWorktreeSidebarSession(session, grokHome) {
+  if (!session) return false;
+  return isWorktreeCwd(session.cwd, grokHome);
+}
+
 function decodeCwdDirName(name) {
   try {
     return decodeURIComponent(name);
@@ -874,6 +909,9 @@ module.exports = {
   isSubagentSessionPath,
   listLinkedSubagentIds,
   isSubagentSidebarSession,
+  pathIsInside,
+  isWorktreeCwd,
+  isWorktreeSidebarSession,
   LARGE_FILE_BYTES,
   MAX_TITLE_LEN,
   DESKTOP_META_FILE,
