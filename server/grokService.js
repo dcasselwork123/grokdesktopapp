@@ -621,54 +621,59 @@ function loadSessionMessages(sessionId) {
   return { session, messages };
 }
 
-const DEFAULT_MODEL_ID = "grok-4.6";
-/** Still valid on disk for old chats; omit from the picker so new sessions don't land on it. */
-const HIDDEN_MODEL_IDS = new Set(["grok-4.5"]);
+const DEFAULT_MODEL_ID = "grok-4.7";
+/** Composer order. The CLI catalog also lists 4.5 and 4.7-fast; keep those off the picker. */
+const SELECTABLE_MODEL_IDS = ["grok-4.7", "grok-4.6"];
 
-function isHiddenModelId(id) {
-  return HIDDEN_MODEL_IDS.has(String(id || ""));
+const FALLBACK_MODEL_NAMES = {
+  "grok-4.7": "Grok 4.7",
+  "grok-4.6": "Grok 4.6",
+};
+
+const FALLBACK_EFFORTS = [
+  { id: "xhigh", value: "xhigh", label: "Extra High", default: false },
+  { id: "high", value: "high", label: "High", default: true },
+  { id: "medium", value: "medium", label: "Medium", default: false },
+  { id: "low", value: "low", label: "Low", default: false },
+];
+
+function mapEffort(e) {
+  return {
+    id: e.id || e.value,
+    value: e.value || e.id,
+    label: e.label || e.id,
+    default: !!e.default,
+  };
+}
+
+function catalogModel(modelId, info) {
+  const efforts =
+    info && Array.isArray(info.reasoning_efforts) && info.reasoning_efforts.length
+      ? info.reasoning_efforts.map(mapEffort)
+      : FALLBACK_EFFORTS.map((e) => ({ ...e }));
+  return {
+    id: modelId,
+    name: (info && info.name) || FALLBACK_MODEL_NAMES[modelId] || modelId,
+    description: (info && info.description) || "",
+    efforts,
+    defaultEffort: (info && info.reasoning_effort) || "high",
+    supportsEffort: info ? !!info.supports_reasoning_effort : true,
+  };
 }
 
 function loadModels() {
   const cachePath = path.join(getGrokHome(), "models_cache.json");
   const cache = safeReadJson(cachePath);
-  const models = [];
-  if (cache?.models) {
+  const fromCache = new Map();
+  if (cache?.models && typeof cache.models === "object") {
     for (const [id, entry] of Object.entries(cache.models)) {
-      const info = entry.info || entry;
+      const info = (entry && (entry.info || entry)) || {};
       const modelId = info.id || id;
-      if (info.hidden || isHiddenModelId(modelId)) continue;
-      models.push({
-        id: modelId,
-        name: info.name || id,
-        description: info.description || "",
-        efforts: (info.reasoning_efforts || []).map((e) => ({
-          id: e.id || e.value,
-          value: e.value || e.id,
-          label: e.label || e.id,
-          default: !!e.default,
-        })),
-        defaultEffort: info.reasoning_effort || "high",
-        supportsEffort: !!info.supports_reasoning_effort,
-      });
+      if (!SELECTABLE_MODEL_IDS.includes(modelId)) continue;
+      fromCache.set(modelId, catalogModel(modelId, info));
     }
   }
-  if (models.length === 0) {
-    models.push({
-      id: DEFAULT_MODEL_ID,
-      name: "Grok 4.6",
-      description: "Default model",
-      efforts: [
-        { id: "xhigh", value: "xhigh", label: "Extra High", default: false },
-        { id: "high", value: "high", label: "High", default: true },
-        { id: "medium", value: "medium", label: "Medium", default: false },
-        { id: "low", value: "low", label: "Low", default: false },
-      ],
-      defaultEffort: "high",
-      supportsEffort: true,
-    });
-  }
-  return models;
+  return SELECTABLE_MODEL_IDS.map((id) => fromCache.get(id) || catalogModel(id, null));
 }
 
 /**
@@ -2172,6 +2177,7 @@ module.exports = {
   loadSessionMessages,
   loadModels,
   DEFAULT_MODEL_ID,
+  SELECTABLE_MODEL_IDS,
   runPrompt,
   resolvePermissionMode,
   buildHeadlessSpawnArgs,

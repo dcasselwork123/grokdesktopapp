@@ -9,7 +9,7 @@ const prevHome = process.env.GROK_HOME;
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "gd-models-"));
 process.env.GROK_HOME = tmpHome;
 
-const { loadModels, DEFAULT_MODEL_ID } = require("./grokService");
+const { loadModels, DEFAULT_MODEL_ID, SELECTABLE_MODEL_IDS } = require("./grokService");
 
 let failed = 0;
 
@@ -32,45 +32,51 @@ function writeCache(models) {
   );
 }
 
-test("DEFAULT_MODEL_ID is grok-4.6", () => {
-  assert.strictEqual(DEFAULT_MODEL_ID, "grok-4.6");
+function cacheEntry(id, name) {
+  return {
+    info: {
+      id,
+      name,
+      hidden: false,
+      reasoning_effort: "high",
+      supports_reasoning_effort: true,
+      reasoning_efforts: [{ id: "high", value: "high", label: "High", default: true }],
+    },
+  };
+}
+
+test("DEFAULT_MODEL_ID is grok-4.7", () => {
+  assert.strictEqual(DEFAULT_MODEL_ID, "grok-4.7");
+  assert.deepStrictEqual(SELECTABLE_MODEL_IDS, ["grok-4.7", "grok-4.6"]);
 });
 
-test("loadModels omits grok-4.5 even when the CLI cache lists it", () => {
+test("loadModels keeps only 4.7 then 4.6 when the CLI cache lists more", () => {
   writeCache({
-    "grok-4.5": {
-      info: {
-        id: "grok-4.5",
-        name: "Grok 4.5",
-        hidden: false,
-        reasoning_effort: "high",
-        supports_reasoning_effort: true,
-        reasoning_efforts: [{ id: "high", value: "high", label: "High", default: true }],
-      },
-    },
-    "grok-4.6": {
-      info: {
-        id: "grok-4.6",
-        name: "Grok 4.6",
-        hidden: false,
-        reasoning_effort: "high",
-        supports_reasoning_effort: true,
-        reasoning_efforts: [{ id: "high", value: "high", label: "High", default: true }],
-      },
-    },
+    "grok-4.5": cacheEntry("grok-4.5", "Grok 4.5"),
+    "grok-4.7-build-fast": cacheEntry("grok-4.7-build-fast", "Grok 4.7 Fast"),
+    "grok-4.6": cacheEntry("grok-4.6", "Grok 4.6"),
+    "grok-4.7": cacheEntry("grok-4.7", "Grok 4.7"),
   });
   const models = loadModels();
   assert.deepStrictEqual(
     models.map((m) => m.id),
-    ["grok-4.6"]
+    ["grok-4.7", "grok-4.6"]
   );
+  assert.strictEqual(models[0].name, "Grok 4.7");
+  assert.strictEqual(models[1].name, "Grok 4.6");
+  assert.strictEqual(models[0].efforts[0].id, "high");
 });
 
-test("loadModels falls back to grok-4.6 when the cache is empty", () => {
+test("loadModels still offers 4.7 and 4.6 when the cache is empty", () => {
   writeCache({});
   const models = loadModels();
-  assert.strictEqual(models.length, 1);
-  assert.strictEqual(models[0].id, "grok-4.6");
+  assert.deepStrictEqual(
+    models.map((m) => m.id),
+    ["grok-4.7", "grok-4.6"]
+  );
+  assert.strictEqual(models[0].name, "Grok 4.7");
+  assert.strictEqual(models[0].defaultEffort, "high");
+  assert.ok(models[0].efforts.some((e) => e.id === "high" && e.default));
 });
 
 try {

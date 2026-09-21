@@ -898,10 +898,11 @@
   }
 
   // ---------- Models / effort ----------
-  const DEFAULT_MODEL_ID = "grok-4.6";
+  const DEFAULT_MODEL_ID = "grok-4.7";
+  const SELECTABLE_MODEL_IDS = new Set(["grok-4.7", "grok-4.6"]);
 
   function isSelectableModel(m) {
-    return !!(m && m.id && m.id !== "grok-4.5");
+    return !!(m && m.id && SELECTABLE_MODEL_IDS.has(m.id));
   }
 
   function preferredModelId(models) {

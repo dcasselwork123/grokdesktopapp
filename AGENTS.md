@@ -32,7 +32,7 @@ Claude Desktop–style UI for **Grok Build**:
 
 - Left: session list (from `~/.grok/sessions`; CLI `spawn_subagent` children are hidden)
 - Center: chat (streams `grok -p` headless output)
-- Bottom: model + effort (+ folder on desktop)
+- Bottom: model + effort (+ folder on desktop). The selector offers **Grok 4.7** (default) and **Grok 4.6** only.
 - Remote: same UI over Tailscale in mobile Safari while the app is running
 
 No Artifacts / Routines / Customize chrome. Sessions are real Grok sessions (shared with the CLI).

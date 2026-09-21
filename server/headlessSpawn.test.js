@@ -31,7 +31,7 @@ test("parseGrokVersionOutput reads grok --version first line", () => {
 test("headless spawn always skips auto-update and streams json", () => {
   const args = buildHeadlessSpawnArgs({
     promptFile: "C:\\tmp\\p.txt",
-    model: "grok-4.6",
+    model: "grok-4.7",
     effort: "high",
     permissionMode: "bypassPermissions",
     cwd: "E:\\Dev\\GrokDesktop",
@@ -48,7 +48,7 @@ test("headless spawn always skips auto-update and streams json", () => {
 test("Safer headless spawn disables plan mode", () => {
   const args = buildHeadlessSpawnArgs({
     promptFile: "/tmp/p.txt",
-    model: "grok-4.6",
+    model: "grok-4.7",
     effort: "high",
     permissionMode: "dontAsk",
     cwd: "/tmp",
@@ -60,7 +60,7 @@ test("Safer headless spawn disables plan mode", () => {
 test("voice plan spawn is read-only and --no-plan", () => {
   const args = buildHeadlessSpawnArgs({
     promptFile: "/tmp/p.txt",
-    model: "grok-4.6",
+    model: "grok-4.7",
     effort: "high",
     permissionMode: "bypassPermissions",
     cwd: "/tmp",
