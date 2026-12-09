@@ -24,10 +24,12 @@ const {
   clearSession,
   getUsageSnapshot,
   findSessionPath,
+  sessionMediaRoots,
+  toPublicSession,
 } = require("./grokService");
 const {
-  listSessionMedia,
-  resolveSessionMediaFile,
+  listSessionMediaMany,
+  resolveSessionMediaFileInRoots,
   mediaTypeForRel,
   normalizeRelMedia,
 } = require("./sessionMedia");
@@ -1050,7 +1052,7 @@ async function createServer({
       if (pathname === "/api/sessions" && req.method === "GET") {
         const limit = Number(parsed.searchParams.get("limit")) || 100;
         // Don't leak absolute filesystem paths to the client
-        const sessions = listSessions({ limit }).map(({ path: _p, ...rest }) => rest);
+        const sessions = listSessions({ limit }).map((session) => toPublicSession(session));
         sendJson(res, 200, { sessions }, extraHeaders);
         return;
       }
@@ -1113,17 +1115,17 @@ async function createServer({
           sendJson(res, 400, { error: "Invalid session id" }, extraHeaders);
           return;
         }
-        const sessionPath = findSessionPath(id);
-        if (!sessionPath) {
+        const mediaRoots = sessionMediaRoots(id);
+        if (!mediaRoots.length && !findSessionPath(id)) {
           sendJson(res, 404, { error: "Session not found" }, extraHeaders);
           return;
         }
         if (!afterMedia || afterMedia === "/") {
-          sendJson(res, 200, { files: listSessionMedia(sessionPath) }, extraHeaders);
+          sendJson(res, 200, { files: listSessionMediaMany(mediaRoots) }, extraHeaders);
           return;
         }
         const rel = normalizeRelMedia(decodeURIComponent(afterMedia.replace(/^\/+/, "")));
-        const filePath = rel ? resolveSessionMediaFile(sessionPath, rel) : null;
+        const filePath = rel ? resolveSessionMediaFileInRoots(mediaRoots, rel) : null;
         if (!filePath) {
           sendJson(res, 404, { error: "Media not found" }, extraHeaders);
           return;
@@ -1154,9 +1156,7 @@ async function createServer({
         }
         try {
           const result = clearSession(id);
-          const session = result.session
-            ? (({ path: _p, ...rest }) => rest)(result.session)
-            : null;
+          const session = toPublicSession(result.session);
           sendJson(res, 200, { id: result.id, session, messages: [] }, extraHeaders);
         } catch (err) {
           const status = err.code === "NOT_FOUND" ? 404 : 500;
@@ -1176,9 +1176,7 @@ async function createServer({
           sendJson(res, 404, { error: "Session not found" }, extraHeaders);
           return;
         }
-        const session = data.session
-          ? (({ path: _p, ...rest }) => rest)(data.session)
-          : null;
+        const session = toPublicSession(data.session);
         sendJson(res, 200, { session, messages: data.messages }, extraHeaders);
         return;
       }
@@ -1202,9 +1200,7 @@ async function createServer({
         }
         try {
           const result = renameSession(id, body.title ?? body.name);
-          const session = result.session
-            ? (({ path: _p, ...rest }) => rest)(result.session)
-            : null;
+          const session = toPublicSession(result.session);
           sendJson(res, 200, { id: result.id, title: result.title, session }, extraHeaders);
         } catch (err) {
           const status = err.code === "NOT_FOUND" ? 404 : 500;

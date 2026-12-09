@@ -130,9 +130,34 @@ function mediaTypeForRel(rel) {
   return map[ext] || "application/octet-stream";
 }
 
-function attachMediaToMessages(sessionPath, messages) {
+function listSessionMediaMany(roots) {
+  const out = [];
+  const seen = new Set();
+  const list = Array.isArray(roots) ? roots : [roots];
+  for (const root of list) {
+    for (const rel of listSessionMedia(root)) {
+      const key = rel.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+function resolveSessionMediaFileInRoots(roots, relPath) {
+  const list = Array.isArray(roots) ? roots : [roots];
+  for (const root of list) {
+    const hit = resolveSessionMediaFile(root, relPath);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function attachMediaToMessages(sessionPath, messages, extraRoots) {
   const list = Array.isArray(messages) ? messages : [];
-  const listed = listSessionMedia(sessionPath);
+  const roots = [sessionPath, ...(Array.isArray(extraRoots) ? extraRoots : [])].filter(Boolean);
+  const listed = listSessionMediaMany(roots);
   const used = new Set();
 
   for (const msg of list) {
@@ -174,7 +199,9 @@ module.exports = {
   extractMediaPaths,
   isMediaToolName,
   listSessionMedia,
+  listSessionMediaMany,
   resolveSessionMediaFile,
+  resolveSessionMediaFileInRoots,
   mediaTypeForRel,
   attachMediaToMessages,
 };

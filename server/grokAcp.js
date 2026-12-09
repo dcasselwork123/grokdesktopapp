@@ -200,7 +200,7 @@ function buildAcpArgs({ cwd, model, effort, permissionMode }) {
   if (model) args.push("-m", model);
   if (effort) args.push("--effort", effort);
   if (permissionMode) args.push("--permission-mode", permissionMode);
-  args.push("--no-auto-update", "agent");
+  args.push("--no-auto-update", "agent", "--no-leader");
   if (permissionMode === "bypassPermissions") args.push("--always-approve");
   args.push("stdio");
   return args;

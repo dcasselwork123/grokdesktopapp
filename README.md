@@ -181,7 +181,7 @@ There is no compile step. Launchers load the files on disk — quit and relaunch
 ## Troubleshooting
 
 **Setup gate won’t go away**
-- Install: `irm https://x.ai/cli/install.ps1 | iex` (Windows) or `curl -fsSL https://x.ai/cli/install.sh | bash`, then **Recheck**.
+- Install: `irm https://x.ai/cli/unified/install.ps1 | iex` (Windows) or `curl -fsSL https://x.ai/cli/unified/install.sh | bash`, then **Recheck**. Grok Build 2 does not reuse a Grok CLI 1.x sign-in — use **Sign in with X** or **Sign in with email** once after upgrading.
 - Sign-in: use **Sign in with X** or **Sign in with email**, then finish in the browser that opened on the PC. You can also run `grok login --oauth` in a terminal and Recheck.
 - Auth file: `%USERPROFILE%\.grok\auth.json` (Windows) or `~/.grok/auth.json`.
 

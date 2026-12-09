@@ -130,6 +130,9 @@ test("buildAcpArgs keeps -p flags off stdio and always-approves Full access", ()
   assert.ok(args.includes("stdio"));
   assert.ok(args.includes("--always-approve"));
   assert.ok(args.includes("--no-auto-update"));
+  assert.ok(args.includes("--no-leader"));
+  assert.ok(args.indexOf("--no-leader") > args.indexOf("agent"));
+  assert.ok(args.indexOf("--no-leader") < args.indexOf("stdio"));
   assert.ok(!args.includes("-p"));
   assert.ok(!args.includes("--prompt-file"));
   const safer = buildAcpArgs({ permissionMode: "dontAsk" });

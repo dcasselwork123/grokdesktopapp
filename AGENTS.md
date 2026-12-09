@@ -43,7 +43,7 @@ No Artifacts / Routines / Customize chrome. Sessions are real Grok sessions (sha
 
 ### Sidebar (session list)
 
-CLI **subagent** sessions are omitted from the left list and from search. They still run (the parent turn uses them) and remain under `~/.grok/sessions` for the Grok CLI. Detected via `summary.json` `session_kind` of `subagent` or `subagent_resume` (the CLI forks a new session when it continues a child). Sessions whose cwd is a CLI git worktree (`$GROK_HOME/worktrees`, usually `~/.grok/worktrees`) are also omitted. Older chats you renamed and kept using still show even if they were spawned as children. `/btw` side chats are real user sessions and still show.
+CLI **subagent** sessions are omitted from the left list and from search. They still run (the parent turn uses them) and remain on disk for the Grok CLI. Grok Build 1.x sessions live under `~/.grok/sessions/<cwd>/<id>/` (`summary.json` `session_kind` of `subagent` or `subagent_resume`). Grok Build 2 (unified / `agent-host`) sessions live under `~/.grok/agent-host/sessions/<id>/` (`meta.json`, transcript at `agent-host/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`). A child is omitted when its kind or `origin` is `subagent` / `subagent_resume`. The sidebar reads both stores. Sessions whose cwd is a CLI git worktree (`$GROK_HOME/worktrees`, usually `~/.grok/worktrees`) are also omitted. Older chats you renamed and kept using still show even if they were spawned as children. `/btw` side chats are real user sessions and still show.
 
 ### Working folder (cwd)
 
@@ -182,8 +182,8 @@ Server: `server/appUpdate.js`. Restart hook: `electron/main.js` → `onAppRestar
 
 | Check | Ready condition | UI if failing |
 |-------|-----------------|---------------|
-| **Grok CLI installed?** | Binary found via `GROK_BIN`, `~/.grok/bin/grok(.exe)`, `~/.local/bin/grok`, or PATH | **Install Grok CLI** — official install command (Windows PowerShell / Unix curl), copy button, docs link (`https://x.ai/cli`), **Recheck** |
-| **Signed in?** | `~/.grok/auth.json` present, parseable, and has usable credentials (`key` and/or `refresh_token`) | **Sign in with Grok** — primary button runs login |
+| **Grok CLI installed?** | Binary found via `GROK_BIN`, `~/.grok/bin/grok(.exe)`, `~/.grok/bin/agent-host(.exe)`, `~/.local/bin/grok`, or PATH | **Install Grok CLI** — official unified install command (Windows PowerShell / Unix curl), copy button, docs link (`https://x.ai/cli`), **Recheck** |
+| **Signed in?** | `~/.grok/auth.json` present, parseable, and has a credential this CLI will use (`key` and/or `refresh_token`). Grok Build 2 ignores a legacy `auth.x.ai` login until `grok login` writes a unified session (or `XAI_API_KEY` is set). | **Sign in with Grok** — primary button runs login |
 
 **Never return tokens** from auth APIs (no `key`, no `refresh_token` in JSON to the client). Only safe fields: `present`, `valid`, `reason`, `email`, `userId`.
 

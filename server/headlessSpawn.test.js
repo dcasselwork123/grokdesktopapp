@@ -24,8 +24,16 @@ function test(name, fn) {
 test("parseGrokVersionOutput reads grok --version first line", () => {
   const parsed = parseGrokVersionOutput("grok 1.0.13 (5e9a58528b76) [stable]\n");
   assert.strictEqual(parsed.version, "1.0.13");
+  assert.strictEqual(parsed.channel, "stable");
+  assert.strictEqual(parsed.unified, false);
   assert.ok(parsed.raw.startsWith("grok 1.0.13"));
   assert.strictEqual(parseGrokVersionOutput("").version, null);
+  const unified = parseGrokVersionOutput(
+    "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]\n"
+  );
+  assert.strictEqual(unified.version, "2.0.15");
+  assert.strictEqual(unified.channel, "unified");
+  assert.strictEqual(unified.unified, true);
 });
 
 test("headless spawn always skips auto-update and streams json", () => {

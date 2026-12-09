@@ -8131,6 +8131,10 @@
         return "Auth file has no credentials";
       case "expired":
         return "Session expired — sign in again";
+      case "needs_unified_login":
+        return "Grok Build 2 needs a new sign-in";
+      case "api_key":
+        return "Using an API key";
       case "unreadable":
         return "Could not read auth file";
       case "ok":
@@ -8231,6 +8235,7 @@
 
     // Installed but not signed in
     const login = setup.login || {};
+    const needsUnifiedLogin = setup.auth?.reason === "needs_unified_login";
     const emailHint = setup.auth?.email
       ? `Last account: ${setup.auth.email}`
       : authReasonLabel(setup.auth?.reason);
@@ -8299,8 +8304,9 @@
     if (isPhoneUi()) {
       setSetupChrome({
         title: "Sign in on the PC",
-        message:
-          "Finish sign-in on the PC running Grok Desktop, then tap Recheck. The phone cannot start Grok sign-in.",
+        message: needsUnifiedLogin
+          ? "Grok Build 2 needs a new sign-in. Finish it on the PC running Grok Desktop, then tap Recheck."
+          : "Finish sign-in on the PC running Grok Desktop, then tap Recheck. The phone cannot start Grok sign-in.",
         detailsHtml: `<div>${escapeHtml(emailHint)}</div>${
           failed && login.error
             ? `<div style="margin-top:6px;color:var(--danger)">${escapeHtml(login.error)}</div>`
@@ -8320,10 +8326,12 @@
     }
 
     setSetupChrome({
-      title: "Sign in to Grok",
+      title: needsUnifiedLogin && !failed ? "Sign in again for Grok Build 2" : "Sign in to Grok",
       message: failed
         ? "Sign-in didn’t finish. Try again — pick X or email, matching the Grok account you use."
-        : "You’re not signed in yet. Use X or email/password, depending on your Grok account.",
+        : needsUnifiedLogin
+          ? "Grok Build 2 is installed. It does not reuse your previous sign-in, so sign in once with X or email."
+          : "You’re not signed in yet. Use X or email/password, depending on your Grok account.",
       detailsHtml: `<div>${escapeHtml(emailHint)}</div>${
         failed && login.error
           ? `<div style="margin-top:6px;color:var(--danger)">${escapeHtml(login.error)}</div>`
@@ -8350,7 +8358,7 @@
         },
       ],
     });
-    setStatus(false, "Sign in required");
+    setStatus(false, needsUnifiedLogin ? "Sign in again" : "Sign in required");
   }
 
   /** Lightweight path join for display only (avoid Node path in renderer). */

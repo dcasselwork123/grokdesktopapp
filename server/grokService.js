@@ -24,6 +24,18 @@ const { extractAskUserQuestions, shouldParkForAsk } = require("./sessionQuestion
 const { continueSessionWithAnswers } = require("./grokAcp");
 const { searchSessions: searchSessionList } = require("./sessionSearch");
 const { appendVoiceSpawnArgs } = require("./voiceGate");
+const {
+  listAgentHostSessions,
+  synthesizeAgentHostMeta,
+  findAgentHostSessionDir,
+  findAgentHostTranscript,
+  loadAgentTranscriptFile,
+  legacyTranscriptMtime,
+  chooseSessionMessages,
+  fileMtimeMs,
+  removeAgentHostSession,
+  legacySessionDirFor,
+} = require("./agentHostStore");
 
 function getGrokHome() {
   return process.env.GROK_HOME || path.join(os.homedir(), ".grok");
@@ -74,6 +86,7 @@ function resolveGrokBinary() {
   }
   const candidates = [
     path.join(getGrokHome(), "bin", process.platform === "win32" ? "grok.exe" : "grok"),
+    path.join(getGrokHome(), "bin", process.platform === "win32" ? "agent-host.exe" : "agent-host"),
     path.join(os.homedir(), ".local", "bin", "grok"),
   ];
   for (const c of candidates) {
@@ -113,11 +126,21 @@ function parseGrokVersionOutput(text) {
       .map((s) => s.trim())
       .find(Boolean) || "";
   const m =
-    first.match(/^grok\s+v?(\d+\.\d+\.\d+\S*)/i) || first.match(/^grok\s+(\S+)/i);
+    first.match(/^grok\s+v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.]+)?)/i) ||
+    first.match(/^grok\s+(\S+)/i);
+  const channelM = first.match(/\[([a-z0-9][a-z0-9_-]*)\]\s*$/i);
+  const channel = channelM ? channelM[1].toLowerCase() : null;
   return {
     raw: first || null,
     version: m ? m[1] : null,
+    channel,
+    unified: isUnifiedChannel(channel),
   };
+}
+
+function isUnifiedChannel(channel) {
+  const name = String(channel || "").toLowerCase();
+  return name === "unified" || name.startsWith("unified-");
 }
 
 function getGrokVersion({ force = false } = {}) {
@@ -163,14 +186,143 @@ function safeReadJson(filePath) {
   }
 }
 
+function authEntries(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return [];
+  return Object.entries(data).filter(
+    ([, entry]) => entry && typeof entry === "object" && !Array.isArray(entry)
+  );
+}
+
+function accountHasCredential(account) {
+  if (!account) return false;
+  const hasKey = typeof account.key === "string" && account.key.length > 0;
+  const hasRefresh =
+    typeof account.refresh_token === "string" && account.refresh_token.length > 0;
+  return hasKey || hasRefresh;
+}
+
+function isUnifiedCredential(storageKey, account) {
+  const key = String(storageKey || "");
+  const issuer = String((account && (account.oidc_issuer || account.issuer)) || "");
+  const backend = String((account && (account.auth_backend || account.backend)) || "");
+  if (key.toLowerCase().startsWith("cursor::")) return true;
+  if (/cursor/i.test(issuer)) return true;
+  if (backend.toLowerCase() === "cursor") return true;
+  return false;
+}
+
+function isLegacyXaiCredential(storageKey, account) {
+  if (isUnifiedCredential(storageKey, account)) return false;
+  const key = String(storageKey || "");
+  const issuer = String((account && account.oidc_issuer) || "");
+  return key.startsWith("https://auth.x.ai") || /auth\.x\.ai/i.test(issuer);
+}
+
+function accountExpired(account) {
+  const hasRefresh =
+    account && typeof account.refresh_token === "string" && account.refresh_token.length > 0;
+  if (!account || !account.expires_at || hasRefresh) return false;
+  const exp = Date.parse(account.expires_at);
+  return Number.isFinite(exp) && exp < Date.now();
+}
+
+function publicAccountFields(account) {
+  const firstName =
+    account && typeof account.first_name === "string" && account.first_name.trim()
+      ? account.first_name.trim()
+      : null;
+  return {
+    email: account && typeof account.email === "string" ? account.email : null,
+    userId: (account && (account.user_id || account.principal_id)) || null,
+    firstName,
+  };
+}
+
+/**
+ * Decide whether auth.json can start this CLI.
+ * Grok Build 2 (unified) ignores a legacy auth.x.ai login and expects the
+ * sign-in `grok login` writes (a cursor:: session) or XAI_API_KEY.
+ */
+function classifyAuthData(data, { unified = false, hasApiKey = false } = {}) {
+  const entries = authEntries(data);
+  const usable = entries.filter(([, account]) => accountHasCredential(account));
+  const unifiedEntry = usable.find(([key, account]) => isUnifiedCredential(key, account));
+  const legacyEntry = usable.find(([key, account]) => isLegacyXaiCredential(key, account));
+  const anyEntry = usable[0];
+  const chosen = unified
+    ? unifiedEntry || legacyEntry || anyEntry
+    : anyEntry;
+  const account = chosen ? chosen[1] : null;
+  const fields = publicAccountFields(account);
+
+  if (unified) {
+    if (unifiedEntry) {
+      if (accountExpired(unifiedEntry[1])) {
+        return {
+          present: true,
+          valid: false,
+          reason: "expired",
+          ...publicAccountFields(unifiedEntry[1]),
+        };
+      }
+      return {
+        present: true,
+        valid: true,
+        reason: "ok",
+        ...publicAccountFields(unifiedEntry[1]),
+      };
+    }
+    if (hasApiKey) {
+      return { present: entries.length > 0, valid: true, reason: "api_key", ...fields };
+    }
+    if (legacyEntry || (anyEntry && !unifiedEntry)) {
+      return {
+        present: true,
+        valid: false,
+        reason: "needs_unified_login",
+        ...fields,
+      };
+    }
+    return { present: entries.length > 0, valid: false, reason: entries.length ? "no_credentials" : "empty", ...fields };
+  }
+
+  if (!entries.length) {
+    if (hasApiKey) return { present: false, valid: true, reason: "api_key", email: null, userId: null, firstName: null };
+    return { present: false, valid: false, reason: "empty", email: null, userId: null, firstName: null };
+  }
+  if (!account) {
+    if (hasApiKey) return { present: true, valid: true, reason: "api_key", email: null, userId: null, firstName: null };
+    return { present: true, valid: false, reason: "no_credentials", email: null, userId: null, firstName: null };
+  }
+  if (accountExpired(account)) {
+    return { present: true, valid: false, reason: "expired", ...fields };
+  }
+  return { present: true, valid: true, reason: "ok", ...fields };
+}
+
 /**
  * Read ~/.grok/auth.json without exposing tokens to callers.
  * Valid = at least one account entry with a usable credential
  * (access key and/or refresh_token). Expiry alone is OK when refresh_token exists.
+ * On the unified CLI, a legacy auth.x.ai entry alone is not enough.
  */
 function getAuthStatus() {
   const authPath = getAuthJsonPath();
+  const unified = isUnifiedChannel(getGrokVersion().channel);
+  const hasApiKey =
+    typeof process.env.XAI_API_KEY === "string" && process.env.XAI_API_KEY.trim().length > 0;
   if (!fs.existsSync(authPath)) {
+    if (hasApiKey) {
+      return {
+        present: false,
+        valid: true,
+        reason: "api_key",
+        path: authPath,
+        email: null,
+        userId: null,
+        firstName: null,
+      };
+    }
     return {
       present: false,
       valid: false,
@@ -224,61 +376,8 @@ function getAuthStatus() {
     };
   }
 
-  const entries = Object.values(data).filter((e) => e && typeof e === "object");
-  if (!entries.length) {
-    return {
-      present: true,
-      valid: false,
-      reason: "empty",
-      path: authPath,
-      email: null,
-      userId: null,
-      firstName: null,
-    };
-  }
-
-  const account =
-    entries.find((e) => e.refresh_token || e.key || e.auth_mode === "oidc") ||
-    entries[0];
-
-  const hasKey = typeof account.key === "string" && account.key.length > 0;
-  const hasRefresh =
-    typeof account.refresh_token === "string" && account.refresh_token.length > 0;
-  const hasCredential = hasKey || hasRefresh;
-
-  const firstName =
-    typeof account.first_name === "string" && account.first_name.trim()
-      ? account.first_name.trim()
-      : null;
-
-  if (!hasCredential) {
-    return {
-      present: true,
-      valid: false,
-      reason: "no_credentials",
-      path: authPath,
-      email: account.email || null,
-      userId: account.user_id || account.principal_id || null,
-      firstName,
-    };
-  }
-
-  // Access token may be short-lived; refresh_token means CLI can renew.
-  let expired = false;
-  if (account.expires_at && !hasRefresh) {
-    const exp = Date.parse(account.expires_at);
-    if (Number.isFinite(exp) && exp < Date.now()) expired = true;
-  }
-
-  return {
-    present: true,
-    valid: !expired,
-    reason: expired ? "expired" : "ok",
-    path: authPath,
-    email: typeof account.email === "string" ? account.email : null,
-    userId: account.user_id || account.principal_id || null,
-    firstName,
-  };
+  const classified = classifyAuthData(data, { unified, hasApiKey });
+  return { ...classified, path: authPath };
 }
 
 // ---------- grok login (OAuth) process ----------
@@ -490,8 +589,8 @@ function getSetupStatus() {
     login: getLoginStatus(),
     install: {
       docsUrl: "https://x.ai/cli",
-      windows: "irm https://x.ai/cli/install.ps1 | iex",
-      unix: "curl -fsSL https://x.ai/cli/install.sh | bash",
+      windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
+      unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
     },
   };
 }
@@ -525,14 +624,16 @@ function listSessions({
   includeWorktrees = false,
 } = {}) {
   const sessionsRoot = path.join(getGrokHome(), "sessions");
-  if (!fs.existsSync(sessionsRoot)) return [];
-
   const results = [];
-  let groups;
-  try {
-    groups = fs.readdirSync(sessionsRoot, { withFileTypes: true });
-  } catch {
-    return [];
+  // Grok Build 2 stores chats under agent-host/ even when the 1.x sessions
+  // folder has never been created. Keep going so those still reach the sidebar.
+  let groups = [];
+  if (fs.existsSync(sessionsRoot)) {
+    try {
+      groups = fs.readdirSync(sessionsRoot, { withFileTypes: true });
+    } catch {
+      groups = [];
+    }
   }
 
   for (const group of groups) {
@@ -578,6 +679,11 @@ function listSessions({
     visible = visible.filter((s) => !isWorktreeSidebarSession(s, home));
   }
 
+  visible = mergeAgentHostSessions(visible, {
+    includeSubagents,
+    includeWorktrees,
+  });
+
   visible.sort((a, b) => {
     const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
     const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
@@ -611,14 +717,23 @@ function searchSessions(query, { shouldAbort } = {}) {
  * Reconstruct a readable chat transcript from the session folder.
  */
 function loadSessionMessages(sessionId) {
-  const sessionPath = findSessionPath(sessionId);
-  if (!sessionPath) {
-    return { session: null, messages: [] };
-  }
-  const session = synthesizeSessionMeta(sessionPath);
-  const { messages } = loadTranscript(sessionPath);
-  attachMediaToMessages(sessionPath, messages);
-  return { session, messages };
+  const session = findSessionById(sessionId, { limit: 500 });
+  if (!session) return { session: null, messages: [] };
+  const legacyPath =
+    session.legacyPath || (session.store === "unified" ? null : session.path);
+  const transcriptPath =
+    session.transcriptPath || findAgentHostTranscript(getGrokHome(), sessionId);
+  const legacy = legacyPath ? loadTranscript(legacyPath) : { messages: [] };
+  const agentMessages = transcriptPath ? loadAgentTranscriptFile(transcriptPath) : [];
+  const chosen = chooseSessionMessages({
+    legacyMessages: legacy.messages,
+    legacyMtime: legacyTranscriptMtime(legacyPath),
+    agentMessages,
+    agentMtime: fileMtimeMs(transcriptPath),
+  });
+  const roots = sessionMediaRoots(sessionId);
+  attachMediaToMessages(roots[0] || session.path, chosen.messages, roots.slice(1));
+  return { session, messages: chosen.messages };
 }
 
 const DEFAULT_MODEL_ID = "grok-4.7";
@@ -910,10 +1025,81 @@ const SELF_KILL_RE =
 const NEW_SESSION_HINT =
   "This session may be stuck after a crash — start a New chat and continue there.";
 
+function sessionTime(session) {
+  const t = session && session.updatedAt ? Date.parse(session.updatedAt) : 0;
+  return Number.isFinite(t) ? t : 0;
+}
+
+function mergeSessionPair(legacy, unified) {
+  if (!legacy) return unified;
+  if (!unified) return legacy;
+  const newerUnified = sessionTime(unified) >= sessionTime(legacy);
+  const desktopTitle = readDesktopTitle(legacy.path);
+  return {
+    ...legacy,
+    title: desktopTitle || (newerUnified ? unified.title : legacy.title) || unified.title,
+    cwd: legacy.cwd || unified.cwd,
+    project: legacy.project || unified.project,
+    updatedAt: newerUnified ? unified.updatedAt || legacy.updatedAt : legacy.updatedAt,
+    createdAt: legacy.createdAt || unified.createdAt,
+    model: unified.model || legacy.model,
+    effort: unified.effort || legacy.effort,
+    sessionKind: legacy.sessionKind || unified.sessionKind,
+    path: legacy.path,
+    legacyPath: legacy.path,
+    agentHostPath: unified.agentHostPath || unified.path,
+    transcriptPath: unified.transcriptPath || null,
+    store: "both",
+  };
+}
+
+function readDesktopTitle(sessionPath) {
+  if (!sessionPath) return null;
+  const data = safeReadJson(path.join(sessionPath, ".desktop.json"));
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const title = typeof data.title === "string" ? data.title.trim() : "";
+  return title || null;
+}
+
+function mergeAgentHostSessions(legacySessions, { includeSubagents, includeWorktrees }) {
+  const home = getGrokHome();
+  let unified;
+  try {
+    unified = listAgentHostSessions(home);
+  } catch {
+    return legacySessions;
+  }
+  if (!includeSubagents) {
+    unified = unified.filter((s) => !isSubagentSidebarSession(s));
+  }
+  if (!includeWorktrees) {
+    unified = unified.filter((s) => !isWorktreeSidebarSession(s, home));
+  }
+  const byId = new Map();
+  for (const session of legacySessions) {
+    if (session && session.id) byId.set(session.id, { ...session, legacyPath: session.path, store: session.store || "legacy" });
+  }
+  for (const session of unified) {
+    if (!session || !session.id) continue;
+    const existing = byId.get(session.id);
+    byId.set(session.id, existing ? mergeSessionPair(existing, session) : session);
+  }
+  return [...byId.values()];
+}
+
+const PRIVATE_SESSION_KEYS = ["path", "legacyPath", "agentHostPath", "transcriptPath"];
+
+function toPublicSession(session) {
+  if (!session || typeof session !== "object") return null;
+  const out = { ...session };
+  for (const key of PRIVATE_SESSION_KEYS) delete out[key];
+  return out;
+}
+
 /**
- * Locate a session directory under ~/.grok/sessions (any cwd group).
+ * Locate a legacy session directory under ~/.grok/sessions (any cwd group).
  */
-function findSessionPath(sessionId) {
+function findLegacySessionPath(sessionId) {
   if (!isSafeSessionId(sessionId)) return null;
   const sessionsRoot = path.join(getGrokHome(), "sessions");
   if (!fs.existsSync(sessionsRoot)) return null;
@@ -953,6 +1139,19 @@ function findSessionPath(sessionId) {
     /* ignore */
   }
   return null;
+}
+
+function findSessionPath(sessionId) {
+  return findLegacySessionPath(sessionId) || findAgentHostSessionDir(getGrokHome(), sessionId);
+}
+
+function sessionMediaRoots(sessionId) {
+  const roots = [];
+  const legacy = findLegacySessionPath(sessionId);
+  const host = findAgentHostSessionDir(getGrokHome(), sessionId);
+  if (legacy) roots.push(legacy);
+  if (host && host !== legacy) roots.push(host);
+  return roots;
 }
 
 /**
@@ -1874,11 +2073,16 @@ function listSessionsCli({ limit = 50 } = {}) {
 
 function findSessionById(sessionId, { limit = 500 } = {}) {
   if (!sessionId) return null;
-  const sessionPath = findSessionPath(sessionId);
-  if (sessionPath) return synthesizeSessionMeta(sessionPath);
+  const home = getGrokHome();
+  const legacyPath = findLegacySessionPath(sessionId);
+  const hostDir = findAgentHostSessionDir(home, sessionId);
+  const legacy = legacyPath ? synthesizeSessionMeta(legacyPath) : null;
+  const unified = hostDir ? synthesizeAgentHostMeta(home, hostDir) : null;
+  if (legacy || unified) return mergeSessionPair(legacy, unified);
   return (
-    listSessions({ limit, includeOrphans: true }).find((s) => s.id === sessionId) ||
-    null
+    listSessions({ limit, includeOrphans: true, includeSubagents: true }).find(
+      (s) => s.id === sessionId
+    ) || null
   );
 }
 
@@ -1909,10 +2113,19 @@ function execFileAsync(bin, args, opts = {}) {
   });
 }
 
-/** Remove a session directory from ~/.grok/sessions. */
+/** Remove a session directory from ~/.grok/sessions and the unified store. */
 function removeSessionDir(session) {
-  if (!session?.path || !fs.existsSync(session.path)) return;
-  fs.rmSync(session.path, { recursive: true, force: true });
+  const home = getGrokHome();
+  const id = session && session.id;
+  if (session?.legacyPath && fs.existsSync(session.legacyPath)) {
+    fs.rmSync(session.legacyPath, { recursive: true, force: true });
+  } else if (session?.path && session.store !== "unified" && fs.existsSync(session.path)) {
+    fs.rmSync(session.path, { recursive: true, force: true });
+  }
+  if (id) removeAgentHostSession(home, id);
+  if (session?.store === "unified" && session.path && fs.existsSync(session.path)) {
+    fs.rmSync(session.path, { recursive: true, force: true });
+  }
 }
 
 async function notifyCliSessionDeleted(sessionId) {
@@ -2010,6 +2223,10 @@ async function archiveSession(sessionId) {
     /* non-fatal metadata */
   }
 
+  if (session.agentHostPath && session.agentHostPath !== destDir) {
+    removeAgentHostSession(getGrokHome(), sessionId);
+  }
+
   return { id: sessionId, archived: true, archivePath: destDir };
 }
 
@@ -2024,13 +2241,23 @@ function clearSession(sessionId) {
     err.code = "NOT_FOUND";
     throw err;
   }
-  if (!session.path || !fs.existsSync(session.path)) {
-    const err = new Error("Session folder missing on disk");
-    err.code = "NOT_FOUND";
-    throw err;
+  const home = getGrokHome();
+  removeAgentHostSession(home, sessionId);
+  let stubPath = session.legacyPath && fs.existsSync(session.legacyPath) ? session.legacyPath : null;
+  if (!stubPath && session.store !== "unified" && session.path && fs.existsSync(session.path)) {
+    stubPath = session.path;
+  }
+  if (!stubPath) {
+    stubPath = legacySessionDirFor(home, session.cwd, sessionId);
+    if (!stubPath) {
+      const err = new Error("Session folder missing on disk");
+      err.code = "NOT_FOUND";
+      throw err;
+    }
+    fs.mkdirSync(stubPath, { recursive: true });
   }
 
-  const updated = clearSessionDir(session.path, {
+  const updated = clearSessionDir(stubPath, {
     id: sessionId,
     cwd: session.cwd,
     createdAt: session.createdAt,
@@ -2166,6 +2393,9 @@ module.exports = {
   listSessionsCli,
   findSessionById,
   findSessionPath,
+  sessionMediaRoots,
+  toPublicSession,
+  classifyAuthData,
   clearStaleSessionLocks,
   inspectSessionExitHints,
   buildExitErrorMessage,

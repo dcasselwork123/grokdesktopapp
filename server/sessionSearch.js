@@ -14,6 +14,10 @@ const CHAT_MARKERS = [
   '"type": "user"',
   '"type":"assistant"',
   '"type": "assistant"',
+  '"role":"user"',
+  '"role": "user"',
+  '"role":"assistant"',
+  '"role": "assistant"',
 ];
 
 function normalizeSearchQuery(q) {
@@ -87,6 +91,12 @@ function extractUserFacingText(text) {
   return String(text).trim();
 }
 
+function messageContentText(message) {
+  if (!message || typeof message !== "object") return "";
+  const content = message.content != null ? message.content : message;
+  return extractUserFacingText(chunkText(content));
+}
+
 function extractSearchableChat(evt) {
   const update = unwrapUpdate(evt);
   if (update) {
@@ -98,6 +108,13 @@ function extractSearchableChat(evt) {
       return { role: "assistant", text: chunkText(update.content) };
     }
     return null;
+  }
+  const role = evt && (evt.role || evt.type);
+  if (evt && evt.message && (role === "user" || role === "assistant")) {
+    const text = messageContentText(evt.message);
+    if (!text) return null;
+    if (role === "user" && /^<(user_info|system-reminder)>/i.test(text)) return null;
+    return { role, text };
   }
   if (evt && evt.type === "user") {
     const raw = chunkText(evt.content);
@@ -209,11 +226,16 @@ function scanFileForChatHit(filePath, query) {
   }
 }
 
-function sessionTranscriptIsSmall(sessionPath) {
-  if (!sessionPath) return false;
-  for (const name of ["updates.jsonl", "chat_history.jsonl"]) {
+function sessionTranscriptIsSmall(sessionPath, extraFile) {
+  if (!sessionPath && !extraFile) return false;
+  const files = [];
+  if (sessionPath) {
+    files.push(path.join(sessionPath, "updates.jsonl"), path.join(sessionPath, "chat_history.jsonl"));
+  }
+  if (extraFile) files.push(extraFile);
+  for (const file of files) {
     try {
-      const st = fs.statSync(path.join(sessionPath, name));
+      const st = fs.statSync(file);
       if (st.isFile() && st.size > 512 * 1024) return false;
     } catch {
       /* missing */
@@ -222,13 +244,17 @@ function sessionTranscriptIsSmall(sessionPath) {
   return true;
 }
 
-function findTranscriptHit(sessionPath, query) {
+function findTranscriptHit(sessionPath, query, extraFile) {
   const q = normalizeSearchQuery(query);
-  if (!q || !sessionPath) return null;
-  const files = [
-    path.join(sessionPath, "updates.jsonl"),
-    path.join(sessionPath, "chat_history.jsonl"),
-  ];
+  if (!q || (!sessionPath && !extraFile)) return null;
+  const files = [];
+  if (sessionPath) {
+    files.push(
+      path.join(sessionPath, "updates.jsonl"),
+      path.join(sessionPath, "chat_history.jsonl")
+    );
+  }
+  if (extraFile) files.push(extraFile);
   for (const fp of files) {
     const hit = scanFileForChatHit(fp, q);
     if (hit) return hit;
@@ -349,8 +375,8 @@ function searchSessions(query, { sessions = [], limit = 50, dbPath, shouldAbort 
       if (shouldAbort && shouldAbort()) return hits;
       if (!s || !s.id || seen.has(s.id)) continue;
       if (indexedIds.has(s.id)) continue;
-      if (!sessionTranscriptIsSmall(s.path)) continue;
-      const hit = findTranscriptHit(s.path, q);
+      if (!sessionTranscriptIsSmall(s.path, s.transcriptPath)) continue;
+      const hit = findTranscriptHit(s.path, q, s.transcriptPath);
       if (!hit) continue;
       seen.add(s.id);
       hits.push(
@@ -367,7 +393,7 @@ function searchSessions(query, { sessions = [], limit = 50, dbPath, shouldAbort 
   for (const s of sessions) {
     if (shouldAbort && shouldAbort()) return hits;
     if (!s || !s.id || seen.has(s.id)) continue;
-    const hit = findTranscriptHit(s.path, q);
+    const hit = findTranscriptHit(s.path, q, s.transcriptPath);
     if (!hit) continue;
     seen.add(s.id);
     hits.push(
